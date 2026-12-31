@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>MDT Arkadia</title>
+<meta name="robots" content="noindex">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e7ecf2;--card:#fff;--ink:#10213a;--mute:#566a85;--line:#c5d0dd;--blue:#1d4ed8;--red:#c22532;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#0c1626;--card:#14233b;--ink:#e6eefb;--mute:#93a7c4;--line:#29405f;--blue:#4f83ff;--red:#ff5d68}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0c1626;--card:#14233b;--ink:#e6eefb;--mute:#93a7c4;--line:#29405f;--blue:#4f83ff;--red:#ff5d68}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px Barlow,system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:16px}
+h1,h2{font-family:'Barlow Condensed',Impact,sans-serif;margin:0;line-height:1.1}h1{font-size:2.4rem}
+header{border-bottom:4px solid;border-image:linear-gradient(90deg,var(--blue) 50%,var(--red) 50%) 1;padding-bottom:10px}
+button,input,select,textarea{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:9px 12px}
+button{cursor:pointer;font-weight:600}.go{background:var(--blue);border-color:var(--blue);color:#fff}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}.bar input{flex:1;min-width:160px}
+.row{background:var(--card);border:1px solid var(--line);border-left:6px solid var(--blue);border-radius:6px;padding:12px;margin:8px 0}
+.row.hot{border-left-color:var(--red)}.row small{color:var(--mute);display:block;white-space:pre-wrap}
+.row h2{font-size:1.45rem;overflow-wrap:anywhere}.tap{cursor:pointer}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:10px;width:min(94vw,420px)}
+dialog::backdrop{background:#0008}label{display:block;margin:8px 0;font-size:.9rem}label>*{display:block;width:100%}
+#msg{color:var(--red);min-height:1.2em}
+</style></head><body><main>
+<header><h1>MDT Arkadia</h1><div id="stats"></div></header>
+<div class="bar"><input id="q" placeholder="Chercher un nom, un grade, un groupe" aria-label="Recherche"><button id="wanted">Avis de recherche</button></div>
+<div id="msg" role="status"></div>
+<div id="view"></div>
+<dialog id="dlg"><form method="dialog" id="form"></form></dialog>
+</main><script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-app-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/firebase@10.12.2/firebase-firestore-compat.js"></script>
+<script>
+// COLLE ICI ta configuration Firebase (remplace tout le bloc entre les accolades)
+const firebaseConfig = {
+  apiKey: "AIzaSyDnAjxUddnudkyFL_nRiBkImtVpeXQc66M",
+  authDomain: "arkadia-22342.firebaseapp.com",
+  projectId: "arkadia-22342",
+  storageBucket: "arkadia-22342.firebasestorage.app",
+  messagingSenderId: "242178471684",
+  appId: "1:242178471684:web:28297da0e31661a16ec251"
+};
+</script><script>
+const $=s=>document.querySelector(s);
+let G=[],P=[],cur=null,onlyW=false,db=null;
+const STAT=['Libre','Recherché','En prison','Décédé'],DGR=['Faible','Moyenne','Élevée','Extrême'];
+function el(t,txt,cls){const e=document.createElement(t);if(txt!=null)e.textContent=txt;if(cls)e.className=cls;return e}
+function btn(txt,fn,cls){const b=el('button',txt,cls);b.type='button';b.onclick=ev=>{ev.stopPropagation();fn(b)};return b}
+function sure(txt,fn){return btn(txt,b=>{if(b.dataset.ok)fn();else{b.dataset.ok=1;b.textContent='Confirmer ?'}})}
+function say(t){$('#msg').textContent=t}
+const local=()=>{try{localStorage.setItem('mdt',JSON.stringify({G,P}))}catch(e){}render()};
+async function save(col,o){const{id,...d}=o;
+ if(db){try{await db.collection(col).doc(id).set(d)}catch(e){say('Enregistrement refusé : il faut un accès en écriture à ce MDT.')}}
+ else{const a=col=='groups'?G:P,i=a.findIndex(x=>x.id==id);i<0?a.push(o):a[i]=o;local()}}
+async function del(col,id){
+ if(db){try{await db.collection(col).doc(id).delete()}catch(e){say('Suppression refusée.')}}
+ else{if(col=='groups')G=G.filter(x=>x.id!=id);else P=P.filter(x=>x.id!=id);local()}}
+function form(title,fields,done){const f=$('#form');f.replaceChildren(el('h2',title));const inp={};
+ for(const[k,l,v,opts]of fields){const lab=el('label',l);const i=el(opts?'select':k=='notes'?'textarea':'input');
+  if(opts)opts.forEach(o=>i.append(el('option',o)));if(k=='age'){i.type='number';i.min=0}
+  if(v!=null&&v!=='')i.value=v;if(k=='nom')i.required=true;inp[k]=i;lab.append(i);f.append(lab)}
+ const bar=el('div',null,'bar'),ok=el('button','Enregistrer','go');
+ bar.append(ok,btn('Annuler',()=>$('#dlg').close()));f.append(bar);
+ f.onsubmit=()=>{const o={};for(const k in inp)o[k]=inp[k].value.trim();done(o)};$('#dlg').showModal()}
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const addGroup=()=>form('Nouveau groupe',[['nom','Nom du groupe'],['notes','Territoire, couleurs, infos']],o=>save('groups',{id:uid(),...o}));
+function edit(p={}){form(p.id?'Modifier la fiche':'Nouvelle personne',[
+ ['nom','Nom',p.nom],['prenom','Prénom',p.prenom],['age','Âge du personnage',p.age],['grade','Grade',p.grade],
+ ['statut','Statut',p.statut,STAT],['danger','Dangerosité',p.danger,DGR],['notes','Casier, véhicule, signes distinctifs',p.notes]],
+ o=>save('persons',{id:p.id||uid(),g:p.g||cur,...o,maj:new Date().toLocaleDateString('fr-FR')}))}
+function card(p){const g=G.find(x=>x.id==p.g)?.nom||'';const c=el('div',null,'row'+(p.statut=='Recherché'?' hot':''));
+ const info=`${p.grade||'Grade inconnu'}, ${p.age||'?'} ans, ${g}`;
+ c.append(el('h2',`${p.prenom} ${p.nom}`),el('small',info),el('small',`${p.statut}. Dangerosité ${p.danger.toLowerCase()}. Mise à jour le ${p.maj}`));
+ if(p.notes)c.append(el('small',p.notes));
+ const bar=el('div',null,'bar');
+ bar.append(btn('Modifier',()=>edit(p)),btn('Copier pour Discord',async()=>{
+  try{await navigator.clipboard.writeText(`**${p.statut.toUpperCase()} : ${p.prenom} ${p.nom}**\n${info}\nDangerosité : ${p.danger}\n${p.notes}`);say('Fiche copiée.')}catch(e){say('Copie impossible sur cet appareil.')}}),
+  sure('Supprimer',()=>del('persons',p.id)));
+ c.append(bar);return c}
+function render(){const v=$('#view'),q=$('#q').value.toLowerCase().trim();v.replaceChildren();
+ $('#stats').textContent=`${G.length} groupe(s), ${P.length} fiche(s), ${P.filter(p=>p.statut=='Recherché').length} recherché(s)`;
+ const g=G.find(x=>x.id==cur);
+ if(q||onlyW){const r=P.filter(p=>(!onlyW||p.statut=='Recherché')&&`${p.prenom} ${p.nom} ${p.grade} ${p.notes} ${G.find(x=>x.id==p.g)?.nom}`.toLowerCase().includes(q))
+   .sort((a,b)=>DGR.indexOf(b.danger)-DGR.indexOf(a.danger));
+  r.forEach(p=>v.append(card(p)));if(!r.length)v.append(el('p','Aucune fiche trouvée.'))}
+ else if(g){const bar=el('div',null,'bar');
+  bar.append(btn('Retour',()=>{cur=null;render()}),btn('+ Ajouter une personne',()=>edit(),'go'),
+   sure('Supprimer le groupe',async()=>{for(const p of P.filter(p=>p.g==g.id))await del('persons',p.id);await del('groups',g.id);cur=null;render()}));
+  v.append(el('h2',g.nom),el('p',g.notes),bar);
+  const m=P.filter(p=>p.g==g.id);m.forEach(p=>v.append(card(p)));if(!m.length)v.append(el('p','Aucun membre. Ajoute la première personne.'))}
+ else{v.append(btn('+ Nouveau groupe',addGroup,'go'));
+  G.forEach(x=>{const m=P.filter(p=>p.g==x.id),w=m.filter(p=>p.statut=='Recherché').length;
+   const c=el('div',null,'row tap'+(w?' hot':''));c.tabIndex=0;c.onclick=()=>{cur=x.id;render()};c.onkeydown=e=>{if(e.key=='Enter')c.click()};
+   c.append(el('h2',x.nom),el('small',`${m.length} membre(s), ${w} recherché(s)`));v.append(c)});
+  if(!G.length)v.append(el('p','Aucun groupe. Appuie sur + pour créer le premier.'))}}
+$('#q').oninput=render;
+$('#wanted').onclick=()=>{onlyW=!onlyW;$('#wanted').className=onlyW?'go':'';render()};
+(()=>{
+ if(firebaseConfig.apiKey&&window.firebase){
+  let code=location.hash.slice(1);
+  if(code.length<20){code=localStorage.getItem('mdtCode')||Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');location.hash=code}
+  localStorage.setItem('mdtCode',code);
+  firebase.initializeApp(firebaseConfig);db=firebase.firestore().collection('mdt').doc(code);
+  window.onhashchange=()=>location.reload();
+ }
+ if(!db){try{({G,P}=JSON.parse(localStorage.getItem('mdt'))||{G,P})}catch(e){}say('Mode local : base de données non configurée, les fiches restent sur cet appareil.');render();return}
+ const fail=()=>say('Impossible de charger les données. Vérifie ta connexion.');
+ const map=s=>s.docs.map(d=>({id:d.id,...d.data()}));
+ db.collection('groups').onSnapshot(s=>{G=map(s);render()},fail);
+ db.collection('persons').onSnapshot(s=>{P=map(s);render()},fail)})();
+render();
+</script></body></html>
